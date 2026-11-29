@@ -59,12 +59,12 @@ pub async fn portal(State(state): State<SharedState>, auth: AuthUser) -> ApiResu
 
 fn page(title: &str, message: &str) -> Html<String> {
     Html(format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Solis</title><style>
+        r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Solis</title><style>
 *{{box-sizing:border-box}}html,body{{height:100%;margin:0}}body{{display:grid;place-items:center;background:#0b0b0b;color:#ededed;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;background-image:radial-gradient(rgba(255,255,255,.07) 1px,transparent 1px);background-size:22px 22px}}
 main{{width:min(420px,calc(100% - 48px));padding:36px 32px;border-radius:18px;background:#141414;border:1px solid rgba(255,255,255,.08);text-align:center;animation:rise .5s cubic-bezier(.16,1,.3,1) both}}
 svg{{display:block;margin:0 auto 18px}}h1{{margin:0;font-size:22px;font-weight:600;letter-spacing:-.01em}}p{{margin:10px 0 0;color:#a3a3a3}}
 @keyframes rise{{from{{opacity:0;transform:translateY(10px)}}to{{opacity:1;transform:none}}}}</style></head>
-<body><main><svg width="36" height="36" viewBox="0 0 24 24" fill="#ededed"><path d="M12 1.5c.6 5.2 2.3 8.3 10.5 10.5-8.2 2.2-9.9 5.3-10.5 10.5-.6-5.2-2.3-8.3-10.5-10.5C9.7 9.8 11.4 6.7 12 1.5Z"/></svg><h1>{title}</h1><p>{message}</p></main></body></html>"#
+<body><main><svg width="36" height="36" viewBox="0 0 24 24" fill="#ededed"><path d="M12 1.5c.6 5.2 2.3 8.3 10.5 10.5-8.2 2.2-9.9 5.3-10.5 10.5-.6-5.2-2.3-8.3-10.5-10.5C9.7 9.8 11.4 6.7 12 1.5Z"/></svg><h1>{title}</h1><p>{message}</p></main></body></html>"##
     ))
 }
 
