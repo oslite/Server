@@ -1,0 +1,107 @@
+pub mod crypto;
+pub mod nowpayments;
+pub mod paypal;
+pub mod stripe;
+
+use axum::extract::State;
+use axum::response::Html;
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::error::{ApiError, ApiResult};
+use crate::plans::Plan;
+use crate::ratelimit::CHECKOUT_PER_USER;
+use crate::state::{AuthUser, SharedState};
+
+pub fn provider_error(body: &Value) -> String {
+    let message = [
+        "/error/message",
+        "/error/code",
+        "/message",
+        "/name",
+        "/error_description",
+        "/code",
+    ]
+    .iter()
+    .find_map(|pointer| body.pointer(pointer).and_then(Value::as_str))
+    .unwrap_or("no details");
+    message.chars().take(200).collect()
+}
+
+const PAYPAL_MANAGE_URL: &str = "https://www.paypal.com/myaccount/autopay/";
+
+#[derive(Deserialize)]
+pub struct CheckoutInput {
+    plan: String,
+    method: String,
+}
+
+pub async fn checkout(
+    State(state): State<SharedState>,
+    auth: AuthUser,
+    Json(input): Json<CheckoutInput>,
+) -> ApiResult<Json<Value>> {
+    if state.email_enabled() && !auth.user.email_verified {
+        return Err(ApiError::EmailNotVerified);
+    }
+    state.limiter.hit(CHECKOUT_PER_USER, &auth.user.id)?;
+    let plan =
+        Plan::parse(&input.plan).ok_or_else(|| ApiError::Validation("Choose a plan.".into()))?;
+    let url = match input.method.as_str() {
+        "card" | "apple_pay" | "google_pay" => stripe::checkout(&state, &auth.user, plan).await?,
+        "paypal" => paypal::checkout(&state, &auth.user, plan).await?,
+        _ => return Err(ApiError::Validation("Choose a payment method.".into())),
+    };
+    Ok(Json(json!({ "url": url })))
+}
+
+pub async fn portal(State(state): State<SharedState>, auth: AuthUser) -> ApiResult<Json<Value>> {
+    let url = match (
+        auth.user.plan_source.as_deref(),
+        auth.user.stripe_customer_id.as_deref(),
+        auth.user.paypal_subscription_id.as_deref(),
+    ) {
+        (Some("paypal"), _, Some(_)) => PAYPAL_MANAGE_URL.to_string(),
+        (_, Some(customer), _) => stripe::portal(&state, customer).await?,
+        (_, None, Some(_)) => PAYPAL_MANAGE_URL.to_string(),
+        _ => {
+            return Err(ApiError::NotFound(
+                "There's no subscription to manage on this account.".into(),
+            ))
+        }
+    };
+    Ok(Json(json!({ "url": url })))
+}
+
+fn page(title: &str, message: &str) -> Html<String> {
+    Html(format!(
+        r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Solis</title><style>
+*{{box-sizing:border-box}}html,body{{height:100%;margin:0}}body{{display:grid;place-items:center;background:#0b0b0b;color:#ededed;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;background-image:radial-gradient(rgba(255,255,255,.07) 1px,transparent 1px);background-size:22px 22px}}
+main{{width:min(420px,calc(100% - 48px));padding:36px 32px;border-radius:18px;background:#141414;border:1px solid rgba(255,255,255,.08);text-align:center;animation:rise .5s cubic-bezier(.16,1,.3,1) both}}
+svg{{display:block;margin:0 auto 18px}}h1{{margin:0;font-size:22px;font-weight:600;letter-spacing:-.01em}}p{{margin:10px 0 0;color:#a3a3a3}}
+@keyframes rise{{from{{opacity:0;transform:translateY(10px)}}to{{opacity:1;transform:none}}}}</style></head>
+<body><main><svg width="36" height="36" viewBox="0 0 24 24" fill="#ededed"><path d="M12 1.5c.6 5.2 2.3 8.3 10.5 10.5-8.2 2.2-9.9 5.3-10.5 10.5-.6-5.2-2.3-8.3-10.5-10.5C9.7 9.8 11.4 6.7 12 1.5Z"/></svg><h1>{title}</h1><p>{message}</p></main></body></html>"##
+    ))
+}
+
+pub async fn success() -> Html<String> {
+    page(
+        "You're all set",
+        "Your payment is being confirmed. Head back to Solis — your plan activates automatically within a minute.",
+    )
+}
+
+pub async fn cancelled() -> Html<String> {
+    page(
+        "Checkout cancelled",
+        "No payment was taken. You can close this tab and return to Solis.",
+    )
+}
+
+pub async fn returned() -> Html<String> {
+    page(
+        "Billing updated",
+        "You can close this tab and return to Solis.",
+    )
+}
