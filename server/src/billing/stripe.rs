@@ -13,7 +13,7 @@ use crate::security::{constant_time_eq, hmac_sha256_hex};
 use crate::state::{ServerState, SharedState};
 
 const API_BASE: &str = "https://api.stripe.com/v1";
-const API_VERSION: &str = "2024-06-20";
+const API_VERSION: &str = "2025-03-31.basil";
 const SIGNATURE_TOLERANCE_SECS: i64 = 300;
 
 fn config(state: &ServerState) -> ApiResult<&StripeConfig> {
@@ -457,6 +457,18 @@ mod tests {
     }
 
     #[test]
+    fn finds_invoice_payments_across_api_versions() {
+        let legacy = serde_json::json!({ "payment_intent": "pi_1" });
+        let current = serde_json::json!({ "payments": { "data": [
+            { "status": "open", "payment": { "payment_intent": "pi_2" } },
+            { "status": "paid", "payment": { "type": "payment_intent", "payment_intent": "pi_3" } }
+        ] } });
+        assert_eq!(invoice_payment_intent(&legacy).as_deref(), Some("pi_1"));
+        assert_eq!(invoice_payment_intent(&current).as_deref(), Some("pi_3"));
+        assert_eq!(invoice_payment_intent(&serde_json::json!({})), None);
+    }
+
+    #[test]
     fn finds_subscription_ids_across_api_versions() {
         let legacy = serde_json::json!({ "object": "invoice", "subscription": "sub_1" });
         let current = serde_json::json!({
@@ -548,7 +560,7 @@ pub async fn refund_invoice(
     let invoice = call(
         state,
         reqwest::Method::GET,
-        &format!("/invoices/{invoice_id}"),
+        &format!("/invoices/{invoice_id}?expand[]=payments"),
         &[],
     )
     .await?;
@@ -557,11 +569,8 @@ pub async fn refund_invoice(
             "That invoice doesn't belong to this user.".into(),
         ));
     }
-    let payment_intent = invoice
-        .get("payment_intent")
-        .and_then(Value::as_str)
-        .ok_or_else(|| ApiError::Validation("That invoice has no payment to refund.".into()))?
-        .to_string();
+    let payment_intent = invoice_payment_intent(&invoice)
+        .ok_or_else(|| ApiError::Validation("That invoice has no payment to refund.".into()))?;
     let mut form = vec![("payment_intent".to_string(), payment_intent)];
     if let Some(amount) = amount_cents {
         if amount <= 0 {
@@ -578,6 +587,23 @@ pub async fn refund_invoice(
         "amount": refund.get("amount"),
         "currency": refund.get("currency"),
     }))
+}
+
+fn invoice_payment_intent(invoice: &Value) -> Option<String> {
+    if let Some(intent) = invoice.get("payment_intent").and_then(Value::as_str) {
+        return Some(intent.to_string());
+    }
+    invoice
+        .pointer("/payments/data")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|payment| payment.get("status").and_then(Value::as_str) == Some("paid"))
+        .find_map(|payment| {
+            payment
+                .pointer("/payment/payment_intent")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
 }
 
 pub async fn invoices_for(state: &ServerState, customer: &str) -> ApiResult<Vec<Value>> {
