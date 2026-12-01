@@ -1,0 +1,3 @@
+ALTER TABLE sessions ADD COLUMN remember INTEGER NOT NULL DEFAULT 1;
+
+ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER;
